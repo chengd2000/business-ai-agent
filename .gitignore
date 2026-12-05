@@ -1,0 +1,17 @@
+.env
+.env.*
+**/.env
+**/.env.*
+
+node_modules/
+**/node_modules/
+dist/
+**/dist/
+build/
+**/build/
+
+*.db
+*.db-shm
+*.db-wal
+voice_agent.db
+*.log
