@@ -37,11 +37,13 @@ export function evaluateAndSaveLead({
   const config = db.prepare("SELECT * FROM business_config WHERE id = 1").get();
   const allowedCities = JSON.parse(config.service_cities);
 
-  const normalizedCity = (city || "").trim();
-  const isCityAllowed = allowedCities.some(
-    (allowed) =>
-      normalizedCity.includes(allowed) || allowed.includes(normalizedCity),
-  );
+  const normalizedCity = String(city || "").trim();
+  const isCityAllowed =
+    normalizedCity.length > 0 &&
+    allowedCities.some(
+      (allowed) =>
+        normalizedCity.includes(allowed) || allowed.includes(normalizedCity),
+    );
 
   let status = "qualified";
   let disqualificationReason = null;

@@ -36,6 +36,7 @@ const nativeFetch = globalThis.fetch;
 let geminiResponses = [];
 let geminiRequestCount = 0;
 let telegramRequestCount = 0;
+let telegramFailure = false;
 let temporaryDirectory;
 let server;
 let baseUrl;
@@ -59,9 +60,13 @@ function mockFetch(input, init) {
     telegramRequestCount++;
     return Promise.resolve(
       new Response(
-        JSON.stringify({ ok: true, result: { message_id: telegramRequestCount } }),
+        JSON.stringify({
+          ok: !telegramFailure,
+          description: telegramFailure ? "simulated Telegram outage" : undefined,
+          result: { message_id: telegramRequestCount },
+        }),
         {
-          status: 200,
+          status: telegramFailure ? 500 : 200,
           headers: { "Content-Type": "application/json" },
         },
       ),
@@ -122,6 +127,7 @@ test.beforeEach(async () => {
   geminiResponses = [];
   geminiRequestCount = 0;
   telegramRequestCount = 0;
+  telegramFailure = false;
   globalThis.fetch = mockFetch;
 
   await initDatabase();
@@ -407,6 +413,18 @@ test("call finish, analytics, system logs, and CSV exports", async () => {
   assert.ok(leadCsv.data.includes('"id"'));
   assert.ok(leadCsv.data.includes("full_name"));
 
+  createLead("חולון", {
+    fullName: "=1+1",
+    phone: "+1+1",
+    serviceType: "@SUM(A1:A2)",
+    followupNotes: "-1+1",
+  });
+  const sanitizedLeadCsv = await request("/api/export/leads.csv");
+  assert.ok(sanitizedLeadCsv.data.includes('"\'=1+1"'));
+  assert.ok(sanitizedLeadCsv.data.includes(String.raw`"'+1+1"`));
+  assert.ok(sanitizedLeadCsv.data.includes('"\'@SUM(A1:A2)"'));
+  assert.ok(sanitizedLeadCsv.data.includes('"\'-1+1"'));
+
   const appointmentCsv = await request("/api/export/appointments.csv");
   assert.equal(appointmentCsv.response.status, 200);
   assert.match(appointmentCsv.response.headers.get("content-type"), /text\/csv/);
@@ -606,4 +624,32 @@ test("call finish falls back without Gemini and only contacts configured Telegra
   assert.equal(telegramConfigured.data.telegram.sent, true);
   assert.equal(telegramRequestCount, 1);
   assert.equal(geminiRequestCount, 0);
+
+  telegramFailure = true;
+  const telegramFailureResponse = await request("/api/calls/finish", {
+    method: "POST",
+    body: {
+      leadId: lead.leadId,
+      transcript: [{ speaker: "user", text: "Telegram failure test" }],
+      outcome: "qualified",
+      sendTelegram: true,
+    },
+  });
+  assert.equal(telegramFailureResponse.response.status, 200);
+  assert.equal(telegramFailureResponse.data.telegram.sent, false);
+  assert.equal(
+    telegramFailureResponse.data.telegram.error,
+    "simulated Telegram outage",
+  );
+  assert.equal(telegramRequestCount, 2);
+
+  const telegramErrorLog = db
+    .prepare(
+      "SELECT level, details FROM system_logs WHERE source = ? ORDER BY id DESC LIMIT 1",
+    )
+    .get("telegram");
+  assert.equal(telegramErrorLog.level, "error");
+  assert.deepEqual(JSON.parse(telegramErrorLog.details), {
+    error: "simulated Telegram outage",
+  });
 });
